@@ -118,11 +118,11 @@ def analyze_repository(request: AnalyzeRequest):
                     "impact": {
                         "direct": [
                             entity.name
-                            for entity in item.impact.direct
+                            for entity in item.impact.directly_affected
                         ],
                         "indirect": [
                             entity.name
-                            for entity in item.impact.indirect
+                            for entity in item.impact.indirectly_affected
                         ],
                     },
                 }
@@ -162,3 +162,4 @@ def analyze_repository(request: AnalyzeRequest):
 
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
+
