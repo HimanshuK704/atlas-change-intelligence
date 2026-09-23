@@ -31,7 +31,12 @@ class AnalysisResult:
 class AnalysisService:
     """Runs the complete deterministic ATLAS analysis pipeline."""
 
-    def analyze(self, repository_path: str | Path) -> AnalysisResult:
+    def analyze(
+        self,
+        repository_path: str | Path,
+        base_commit: str | None = None,
+        target_commit: str | None = None,
+    ) -> AnalysisResult:
         root = Path(repository_path).resolve()
 
         snapshot = RepositoryScanner().scan(root)
@@ -49,7 +54,15 @@ class AnalysisService:
 
         model = RelationshipResolver().resolve(model)
 
-        git_changes = GitAnalyzer(root).analyze_working_tree()
+        git_analyzer = GitAnalyzer(root)
+
+        if base_commit and target_commit:
+            git_changes = git_analyzer.analyze(
+                base_commit=base_commit,
+                target_commit=target_commit,
+            )
+        else:
+            git_changes = git_analyzer.analyze_working_tree()
 
         changed_entities = ChangeMapper().map_changes(
             model,
@@ -76,9 +89,6 @@ class AnalysisService:
                 )
             )
 
-            # Generate product-facing findings only for concrete
-            # code symbols. File/module/class impacts remain available
-            # in the underlying analysis model and graph.
             if changed.entity.type in {
                 EntityType.FUNCTION,
                 EntityType.METHOD,

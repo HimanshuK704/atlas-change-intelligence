@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import shutil
 import subprocess
@@ -13,28 +13,35 @@ from app.services.analysis_service import AnalysisService
 
 
 app = FastAPI(
-    title="ATLAS",
-    description="AI-Assisted Software Change Intelligence",
+    title="ATLAS API",
     version="0.1.0",
 )
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-analysis_service = AnalysisService()
 
 
 class AnalyzeRequest(BaseModel):
     repository_url: str
 
 
+def run_git(repo: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip()
+
+
 @app.get("/api/health")
-def health() -> dict[str, str]:
+def health():
     return {
         "status": "ok",
         "service": "atlas",
@@ -42,124 +49,116 @@ def health() -> dict[str, str]:
 
 
 @app.post("/api/analyze")
-def analyze(request: AnalyzeRequest) -> dict:
-    repository_url = request.repository_url.strip()
+def analyze_repository(request: AnalyzeRequest):
+    url = request.repository_url.strip()
 
-    if not repository_url.startswith(
-        ("https://github.com/", "https://gitlab.com/")
+    if not (
+        url.startswith("https://github.com/")
+        or url.startswith("https://gitlab.com/")
     ):
         raise HTTPException(
             status_code=400,
-            detail="Please provide a public GitHub or GitLab repository URL.",
+            detail="Only GitHub and GitLab HTTPS repository URLs are supported.",
         )
 
-    temp_dir = Path(tempfile.mkdtemp(prefix="atlas_repo_"))
-    repository = temp_dir / "repo"
+    temp_dir = Path(tempfile.mkdtemp(prefix="atlas-"))
 
     try:
-        clone = subprocess.run(
+        repo_dir = temp_dir / "repo"
+
+        subprocess.run(
             [
                 "git",
                 "clone",
                 "--depth",
                 "2",
-                repository_url,
-                str(repository),
+                url,
+                str(repo_dir),
             ],
             capture_output=True,
             text=True,
-            timeout=120,
+            check=True,
         )
 
-        if clone.returncode != 0:
-            raise HTTPException(
-                status_code=400,
-                detail="Could not clone the repository. Make sure the URL is public and valid.",
-            )
+        target_commit = run_git(repo_dir, "rev-parse", "HEAD")
 
-        previous = subprocess.run(
-            ["git", "-C", str(repository), "rev-parse", "HEAD^"],
-            capture_output=True,
-            text=True,
-        )
-
-        if previous.returncode != 0:
+        try:
+            base_commit = run_git(repo_dir, "rev-parse", "HEAD^")
+        except subprocess.CalledProcessError:
             raise HTTPException(
                 status_code=400,
                 detail="Repository must contain at least two commits.",
             )
 
-        previous_commit = previous.stdout.strip()
-
-        restore = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(repository),
-                "restore",
-                "--source",
-                previous_commit,
-                "--worktree",
-                "--",
-                ".",
-            ],
-            capture_output=True,
-            text=True,
+        result = AnalysisService().analyze(
+            repo_dir,
+            base_commit=base_commit,
+            target_commit=target_commit,
         )
 
-        if restore.returncode != 0:
-            raise HTTPException(
-                status_code=500,
-                detail="Could not prepare the repository change for analysis.",
-            )
-
-        analysis = analysis_service.analyze(repository)
-
         return {
-            "repository": repository_url,
-            "entities": len(analysis.model.entities),
-            "relationships": len(analysis.model.relationships),
+            "repository": request.repository_url,
+            "commits": {
+                "base": base_commit,
+                "target": target_commit,
+            },
+            "summary": {
+                "entities": len(result.model.entities),
+                "relationships": len(result.model.relationships),
+                "changed_entities": len(result.changed_entities),
+                "findings": len(result.findings),
+            },
             "changed_entities": [
                 {
-                    "id": item.changed.entity.id,
                     "name": item.changed.entity.name,
                     "type": item.changed.entity.type.value,
-                    "file_path": item.changed.entity.file_path,
-                    "line_start": item.changed.entity.line_start,
-                    "line_end": item.changed.entity.line_end,
+                    "file": item.changed.entity.file_path,
                     "change_type": item.changed.change_type,
                     "evidence": item.changed.evidence,
-                    "direct_impact": [
-                        entity.id
-                        for entity in item.impact.directly_affected
-                    ],
-                    "indirect_impact": [
-                        entity.id
-                        for entity in item.impact.indirectly_affected
-                    ],
+                    "impact": {
+                        "direct": [
+                            entity.name
+                            for entity in item.impact.direct
+                        ],
+                        "indirect": [
+                            entity.name
+                            for entity in item.impact.indirect
+                        ],
+                    },
                 }
-                for item in analysis.changed_entities
+                for item in result.changed_entities
             ],
             "findings": [
-                finding.to_dict()
-                for finding in analysis.findings
+                {
+                    "id": finding.id,
+                    "severity": finding.severity,
+                    "category": finding.category,
+                    "title": finding.title,
+                    "description": finding.description,
+                    "confidence": finding.confidence,
+                    "evidence": finding.evidence,
+                    "affected_entities": finding.affected_entities,
+                    "source": finding.source,
+                }
+                for finding in result.findings
             ],
         }
 
     except HTTPException:
         raise
 
-    except subprocess.TimeoutExpired as exc:
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr.strip() or "Git operation failed."
         raise HTTPException(
-            status_code=408,
-            detail="Repository operation timed out.",
-        ) from exc
+            status_code=400,
+            detail=detail,
+        )
 
     except Exception as exc:
         raise HTTPException(
             status_code=500,
             detail=str(exc),
-        ) from exc
+        )
 
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
