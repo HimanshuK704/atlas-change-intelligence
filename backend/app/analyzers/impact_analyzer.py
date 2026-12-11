@@ -26,6 +26,13 @@ class ImpactAnalyzer:
         RelationshipType.INHERITS,
         RelationshipType.TESTS,
         RelationshipType.DOCUMENTS,
+        RelationshipType.RENDERS,
+        RelationshipType.PASSES_PROPS,
+        RelationshipType.USES_HOOK,
+        RelationshipType.USES_TEMPLATE,
+        RelationshipType.BINDS,
+        RelationshipType.INJECTS,
+        RelationshipType.STYLES,
     }
 
     def analyze(

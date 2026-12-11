@@ -17,6 +17,11 @@ class EntityType(str, Enum):
     API_ENDPOINT = "api_endpoint"
     HTML_ELEMENT = "html_element"
     STYLE_RULE = "style_rule"
+    REACT_COMPONENT = "react_component"
+    REACT_HOOK = "react_hook"
+    ANGULAR_COMPONENT = "angular_component"
+    ANGULAR_SERVICE = "angular_service"
+    ANGULAR_BINDING = "angular_binding"
 
 
 class RelationshipType(str, Enum):
@@ -29,6 +34,13 @@ class RelationshipType(str, Enum):
     EXPOSES = "exposes"
     REFERENCES = "references"
     STYLES = "styles"
+    RENDERS = "renders"
+    PASSES_PROPS = "passes_props"
+    USES_HOOK = "uses_hook"
+    USES_TEMPLATE = "uses_template"
+    BINDS = "binds"
+    INJECTS = "injects"
+    HANDLES_EVENT = "handles_event"
 
 
 @dataclass(frozen=True)

@@ -48,6 +48,7 @@ class CodebaseBuilder:
             )
 
         self._resolve_html_css_relationships(model)
+        self._resolve_angular_template_components(model)
 
         return model
 
@@ -148,6 +149,10 @@ class CodebaseBuilder:
             relative_path,
             module,
         )
+
+
+        self._add_react_entities(model, module_id, relative_path, module)
+        self._add_angular_entities(model, module_id, relative_path, module)
 
     def _add_web_entities(
         self,
@@ -353,6 +358,234 @@ class CodebaseBuilder:
                         RelationshipType.STYLES,
                         evidence,
                     )
+
+    def _add_react_entities(self, model, module_id, relative_path, module):
+        component_ids = {}
+        for component in module.react_components:
+            component_id = f"react_component:{relative_path}:{component.name}"
+            component_ids[component.name] = component_id
+            model.add_entity(Entity(
+                id=component_id,
+                type=EntityType.REACT_COMPONENT,
+                name=component.name,
+                file_path=relative_path,
+                line_start=component.location.line_start,
+                line_end=component.location.line_end,
+                metadata={"component_kind": component.kind, "exported": component.exported},
+            ))
+            self._add_relationship(
+                model, module_id, component_id, RelationshipType.CONTAINS,
+                Evidence(
+                    type="react_component_definition",
+                    description=f"React {component.kind} component '{component.name}' defined in module.",
+                    file_path=relative_path,
+                    line_start=component.location.line_start,
+                    line_end=component.location.line_end,
+                    entity_id=component_id,
+                ),
+            )
+
+        for usage in module.react_usages:
+            source_id = component_ids.get(usage.owner_component, module_id)
+            target_id = component_ids.get(usage.name, f"symbol:{usage.name}")
+            self._add_relationship(
+                model, source_id, target_id, RelationshipType.RENDERS,
+                Evidence(
+                    type="react_jsx_usage",
+                    description=f"JSX renders component '{usage.name}'.",
+                    file_path=relative_path,
+                    line_start=usage.location.line_start,
+                    line_end=usage.location.line_end,
+                    entity_id=source_id,
+                    metadata={"component": usage.name, "props": usage.props},
+                ),
+            )
+            if usage.props:
+                self._add_relationship(
+                    model, source_id, target_id, RelationshipType.PASSES_PROPS,
+                    Evidence(
+                        type="react_props",
+                        description=f"Component '{usage.name}' receives props: {', '.join(usage.props)}.",
+                        file_path=relative_path,
+                        line_start=usage.location.line_start,
+                        line_end=usage.location.line_end,
+                        entity_id=source_id,
+                        metadata={"props": usage.props},
+                    ),
+                )
+
+        for index, hook in enumerate(module.react_hooks):
+            hook_id = f"react_hook:{relative_path}:{hook.name}:{hook.location.line_start}:{index}"
+            model.add_entity(Entity(
+                id=hook_id,
+                type=EntityType.REACT_HOOK,
+                name=hook.name,
+                file_path=relative_path,
+                line_start=hook.location.line_start,
+                line_end=hook.location.line_end,
+                metadata={"owner_component": hook.owner_component},
+            ))
+            self._add_relationship(
+                model,
+                component_ids.get(hook.owner_component, module_id),
+                hook_id,
+                RelationshipType.USES_HOOK,
+                Evidence(
+                    type="react_hook_call",
+                    description=f"Code invokes hook '{hook.name}'.",
+                    file_path=relative_path,
+                    line_start=hook.location.line_start,
+                    line_end=hook.location.line_end,
+                    entity_id=hook_id,
+                ),
+            )
+
+
+
+    @staticmethod
+    def _resolve_angular_template_components(model):
+        components = [
+            e for e in model.entities.values()
+            if e.type == EntityType.ANGULAR_COMPONENT
+            and e.metadata.get("selector")
+        ]
+        for element in list(model.entities.values()):
+            if element.type != EntityType.HTML_ELEMENT or not element.file_path:
+                continue
+            for component in components:
+                selector = component.metadata.get("selector", "")
+                if selector.startswith("."):
+                    matched = selector[1:] in element.metadata.get("classes", [])
+                elif selector.startswith("[") and selector.endswith("]"):
+                    matched = selector[1:-1] in element.metadata.get("attributes", {})
+                else:
+                    matched = selector.lower() == element.name.lower()
+                if not matched:
+                    continue
+                CodebaseBuilder._add_relationship(
+                    model, element.id, component.id, RelationshipType.RENDERS,
+                    Evidence(
+                        type="angular_component_selector",
+                        description=f"Template element matches Angular component selector '{selector}'.",
+                        file_path=element.file_path,
+                        line_start=element.line_start,
+                        line_end=element.line_end,
+                        entity_id=element.id,
+                        metadata={"selector": selector},
+                    ),
+                )
+
+    def _add_angular_entities(self, model, module_id, relative_path, module):
+        component_ids = {}
+        for component in module.angular_components:
+            cid = f"angular_component:{relative_path}:{component.name}"
+            component_ids[component.name] = cid
+            model.add_entity(Entity(
+                id=cid, type=EntityType.ANGULAR_COMPONENT,
+                name=component.name, file_path=relative_path,
+                line_start=component.location.line_start,
+                line_end=component.location.line_end,
+                metadata={
+                    "selector": component.selector,
+                    "template_url": component.template_url,
+                },
+            ))
+            self._add_relationship(
+                model, module_id, cid, RelationshipType.CONTAINS,
+                Evidence(
+                    type="angular_component_definition",
+                    description=f"Angular component {component.name} is defined here.",
+                    file_path=relative_path,
+                    line_start=component.location.line_start,
+                    line_end=component.location.line_end,
+                    entity_id=cid,
+                ),
+            )
+            if component.template_url:
+                target = posixpath.normpath(posixpath.join(
+                    posixpath.dirname(relative_path), component.template_url
+                ))
+                self._add_relationship(
+                    model, cid, f"file:{target}", RelationshipType.USES_TEMPLATE,
+                    Evidence(
+                        type="angular_template_url",
+                        description=f"Component {component.name} references template {component.template_url}.",
+                        file_path=relative_path,
+                        line_start=component.location.line_start,
+                        line_end=component.location.line_end,
+                        entity_id=cid,
+                    ),
+                )
+
+        for service in module.angular_services:
+            sid = f"angular_service:{relative_path}:{service.name}"
+            model.add_entity(Entity(
+                id=sid, type=EntityType.ANGULAR_SERVICE,
+                name=service.name, file_path=relative_path,
+                line_start=service.location.line_start,
+                line_end=service.location.line_end,
+                metadata={"provided_in": service.provided_in},
+            ))
+            self._add_relationship(
+                model, module_id, sid, RelationshipType.CONTAINS,
+                Evidence(
+                    type="angular_service_definition",
+                    description=f"Angular injectable service {service.name} is defined here.",
+                    file_path=relative_path,
+                    line_start=service.location.line_start,
+                    line_end=service.location.line_end,
+                    entity_id=sid,
+                ),
+            )
+
+        for injection in module.angular_injections:
+            owner = component_ids.get(injection.owner)
+            if owner is None:
+                owner = f"class:{relative_path}:{injection.owner}"
+            candidates = [
+                e for e in model.entities.values()
+                if e.type == EntityType.ANGULAR_SERVICE
+                and e.name == injection.dependency
+            ]
+            target = candidates[0].id if len(candidates) == 1 else f"symbol:{injection.dependency}"
+            self._add_relationship(
+                model, owner, target, RelationshipType.INJECTS,
+                Evidence(
+                    type="angular_constructor_injection",
+                    description=f"{injection.owner} constructor declares dependency {injection.dependency}.",
+                    file_path=relative_path,
+                    line_start=injection.location.line_start,
+                    line_end=injection.location.line_end,
+                    entity_id=owner,
+                    metadata={"dependency": injection.dependency},
+                ),
+            )
+
+        for index, binding in enumerate(module.angular_bindings):
+            bid = f"angular_binding:{relative_path}:{binding.location.line_start}:{index}"
+            model.add_entity(Entity(
+                id=bid, type=EntityType.ANGULAR_BINDING,
+                name=binding.name, file_path=relative_path,
+                line_start=binding.location.line_start,
+                line_end=binding.location.line_end,
+                metadata={
+                    "binding_kind": binding.kind,
+                    "expression": binding.expression,
+                },
+            ))
+            self._add_relationship(
+                model, f"file:{relative_path}", bid, RelationshipType.BINDS,
+                Evidence(
+                    type="angular_template_binding",
+                    description=f"Angular {binding.kind} binding for {binding.name}.",
+                    file_path=relative_path,
+                    line_start=binding.location.line_start,
+                    line_end=binding.location.line_end,
+                    entity_id=bid,
+                    metadata={"expression": binding.expression},
+                ),
+            )
+
     def _add_function(
         self,
         model: CodebaseModel,

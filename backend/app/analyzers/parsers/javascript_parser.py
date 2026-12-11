@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 from tree_sitter_language_pack import Pack
 
@@ -10,6 +11,12 @@ from app.analyzers.parsers.base import (
     ParsedImport,
     ParsedLocation,
     ParsedModule,
+    ParsedReactComponent,
+    ParsedReactUsage,
+    ParsedReactHook,
+    ParsedAngularComponent,
+    ParsedAngularService,
+    ParsedAngularInjection,
 )
 
 
@@ -262,6 +269,206 @@ class JavaScriptParser:
 
         return classes
 
+
+    @staticmethod
+    def _is_jsx_node(node):
+        return node.type in {"jsx_element", "jsx_self_closing_element"}
+
+    def _owning_component(self, node, components):
+        matches = [
+            item for item in components
+            if item.location.line_start <= node.start_point.row + 1
+            <= item.location.line_end
+        ]
+        if not matches:
+            return None
+        return min(
+            matches,
+            key=lambda item: item.location.line_end - item.location.line_start,
+        ).name
+
+    def _extract_react_components(self, root, file_path):
+        components = []
+        seen = set()
+
+        for node in self._walk(root):
+            name = None
+            kind = None
+
+            if node.type == "function_declaration":
+                candidate = self._name(node.child_by_field_name("name"))
+                if candidate and candidate[:1].isupper() and any(
+                    self._is_jsx_node(child) for child in self._walk(node)
+                ):
+                    name, kind = candidate, "function"
+
+            elif node.type == "variable_declarator":
+                candidate = self._name(node.child_by_field_name("name"))
+                value = node.child_by_field_name("value")
+                if (
+                    candidate and candidate[:1].isupper()
+                    and value is not None
+                    and value.type in {"arrow_function", "function_expression"}
+                    and any(self._is_jsx_node(child) for child in self._walk(value))
+                ):
+                    name, kind = candidate, "function"
+
+            elif node.type == "class_declaration":
+                candidate = self._name(node.child_by_field_name("name"))
+                text = self._text(node)
+                has_render = any(
+                    child.type == "method_definition"
+                    and self._name(child.child_by_field_name("name")) == "render"
+                    and any(self._is_jsx_node(item) for item in self._walk(child))
+                    for child in self._walk(node)
+                )
+                if candidate and candidate[:1].isupper() and (
+                    "React.Component" in text
+                    or "React.PureComponent" in text
+                    or "extends Component" in text
+                    or "extends PureComponent" in text
+                    or has_render
+                ):
+                    name, kind = candidate, "class"
+
+            if not name or not kind:
+                continue
+
+            key = (name, node.start_point.row)
+            if key in seen:
+                continue
+            seen.add(key)
+
+            ancestor = node.parent
+            exported = False
+            while ancestor is not None:
+                if ancestor.type == "export_statement":
+                    exported = True
+                    break
+                if ancestor.type in {"program", "statement_block"}:
+                    break
+                ancestor = ancestor.parent
+
+            components.append(ParsedReactComponent(
+                name=name,
+                location=self._location(file_path, node),
+                kind=kind,
+                exported=exported,
+            ))
+
+        return components
+
+    def _extract_react_usages(self, root, file_path, components):
+        usages = []
+        for node in self._walk(root):
+            if node.type not in {"jsx_opening_element", "jsx_self_closing_element"}:
+                continue
+            named = node.named_children
+            if not named:
+                continue
+
+            tag = self._text(named[0]).strip()
+            name = tag.split(".")[0]
+            if not name or not name[0].isupper():
+                continue
+
+            props = []
+            for child in named[1:]:
+                if child.type == "jsx_attribute" and child.named_children:
+                    prop = self._text(child.named_children[0])
+                    if prop and prop not in props:
+                        props.append(prop)
+
+            usages.append(ParsedReactUsage(
+                name=name,
+                owner_component=self._owning_component(node, components),
+                props=props,
+                location=self._location(file_path, node),
+            ))
+        return usages
+
+    def _extract_react_hooks(self, root, file_path, components):
+        hooks = []
+        for node in self._walk(root):
+            if node.type != "call_expression":
+                continue
+            function = node.child_by_field_name("function")
+            name = self._text(function).split(".")[-1]
+            if len(name) <= 3 or not name.startswith("use") or not name[3].isupper():
+                continue
+            hooks.append(ParsedReactHook(
+                name=name,
+                owner_component=self._owning_component(node, components),
+                location=self._location(file_path, node),
+            ))
+        return hooks
+
+
+
+    def _extract_angular(self, source, root, file_path):
+        components, services, injections = [], [], []
+        class_nodes = {
+            self._name(n.child_by_field_name("name")): n
+            for n in self._walk(root)
+            if n.type == "class_declaration"
+            and self._name(n.child_by_field_name("name"))
+        }
+
+        decorator_pattern = re.compile(
+            r"@(Component|Injectable)\s*\(\s*\{([\s\S]*?)\}\s*\)"
+            r"\s*(?:(?:export|default|abstract)\s+)*class\s+([A-Za-z_$][\w$]*)"
+        )
+
+        for match in decorator_pattern.finditer(source):
+            decorator, metadata, name = match.groups()
+            node = class_nodes.get(name)
+            if node is None:
+                continue
+
+            if decorator == "Component":
+                selector_match = re.search(
+                    r"\bselector\s*:\s*['\"]([^'\"]+)['\"]", metadata
+                )
+                template_match = re.search(
+                    r"\btemplateUrl\s*:\s*['\"]([^'\"]+)['\"]", metadata
+                )
+                components.append(ParsedAngularComponent(
+                    name=name,
+                    selector=selector_match.group(1) if selector_match else "",
+                    template_url=template_match.group(1) if template_match else None,
+                    location=self._location(file_path, node),
+                ))
+            else:
+                provided_match = re.search(
+                    r"\bprovidedIn\s*:\s*['\"]([^'\"]+)['\"]", metadata
+                )
+                services.append(ParsedAngularService(
+                    name=name,
+                    provided_in=provided_match.group(1) if provided_match else None,
+                    location=self._location(file_path, node),
+                ))
+
+        lines = source.splitlines()
+        for name, node in class_nodes.items():
+            block = "\n".join(lines[node.start_point.row:node.end_point.row + 1])
+            constructor = re.search(r"constructor\s*\(([\s\S]*?)\)", block)
+            if not constructor:
+                continue
+            for param in constructor.group(1).split(","):
+                dep = re.search(
+                    r"(?:private|public|protected|readonly)?\s*"
+                    r"\w+\s*:\s*([A-Za-z_$][\w$]*)",
+                    param.strip()
+                )
+                if dep:
+                    injections.append(ParsedAngularInjection(
+                        owner=name,
+                        dependency=dep.group(1),
+                        location=self._location(file_path, node),
+                    ))
+
+        return components, services, injections
+
     def parse_file(
         self,
         file_path: str | Path,
@@ -282,6 +489,9 @@ class JavaScriptParser:
             raise RuntimeError(f"Tree-sitter failed to parse {relative_path}")
 
         root = tree.root_node
+        angular_components, angular_services, angular_injections = (
+            self._extract_angular(source, root, relative_path)
+        )
 
         return ParsedModule(
             path=relative_path,
@@ -293,4 +503,16 @@ class JavaScriptParser:
             imports=self._extract_imports(root, relative_path),
             functions=self._extract_functions(root, relative_path, set()),
             classes=self._extract_classes(root, relative_path),
+            react_components=self._extract_react_components(root, relative_path),
+            react_usages=self._extract_react_usages(
+                root, relative_path,
+                self._extract_react_components(root, relative_path),
+            ),
+            react_hooks=self._extract_react_hooks(
+                root, relative_path,
+                self._extract_react_components(root, relative_path),
+            ),
+            angular_components=angular_components,
+            angular_services=angular_services,
+            angular_injections=angular_injections,
         )

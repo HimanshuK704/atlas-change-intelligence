@@ -4,12 +4,15 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app.services.analysis_service import AnalysisService
+from app.services.chat_service import ChatService
+from app.services.semantic_analyzer import SemanticAnalyzer
 
 
 app = FastAPI(
@@ -28,6 +31,25 @@ app.add_middleware(
 
 class AnalyzeRequest(BaseModel):
     repository_url: str
+
+
+class ChatRequest(BaseModel):
+    question: str
+    analysis_context: dict[str, Any] | None = None
+
+
+
+@app.post("/api/chat")
+def chat_with_atlas(request: ChatRequest):
+    question = request.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question cannot be empty.")
+    if len(question) > 4000:
+        raise HTTPException(
+            status_code=413,
+            detail="Question exceeds the 4000-character limit.",
+        )
+    return ChatService().answer(question, request.analysis_context)
 
 
 def run_git(repo: Path, *args: str) -> str:
@@ -96,7 +118,7 @@ def analyze_repository(request: AnalyzeRequest):
             target_commit=target_commit,
         )
 
-        return {
+        response_payload = {
             "repository": request.repository_url,
             "commits": {
                 "base": base_commit,
@@ -143,6 +165,9 @@ def analyze_repository(request: AnalyzeRequest):
                 for finding in result.findings
             ],
         }
+
+        response_payload["ai_analysis"] = SemanticAnalyzer().analyze(result)
+        return response_payload
 
     except HTTPException:
         raise

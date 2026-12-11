@@ -61,6 +61,59 @@ class ParsedCssRule:
 
 
 @dataclass
+class ParsedReactComponent:
+    name: str
+    location: ParsedLocation
+    kind: str
+    exported: bool = False
+
+
+@dataclass
+class ParsedReactUsage:
+    name: str
+    owner_component: str | None
+    props: list[str]
+    location: ParsedLocation
+
+
+@dataclass
+class ParsedReactHook:
+    name: str
+    owner_component: str | None
+    location: ParsedLocation
+
+
+@dataclass
+class ParsedAngularComponent:
+    name: str
+    selector: str
+    template_url: str | None
+    location: ParsedLocation
+
+
+@dataclass
+class ParsedAngularService:
+    name: str
+    provided_in: str | None
+    location: ParsedLocation
+
+
+@dataclass
+class ParsedAngularInjection:
+    owner: str
+    dependency: str
+    location: ParsedLocation
+
+
+@dataclass
+class ParsedAngularBinding:
+    kind: str
+    name: str
+    expression: str
+    location: ParsedLocation
+
+
+@dataclass
 class ParsedModule:
     path: str
     location: ParsedLocation
@@ -71,6 +124,13 @@ class ParsedModule:
     html_elements: list[ParsedHtmlElement] = field(default_factory=list)
     asset_references: list[ParsedAssetReference] = field(default_factory=list)
     css_rules: list[ParsedCssRule] = field(default_factory=list)
+    react_components: list[ParsedReactComponent] = field(default_factory=list)
+    react_usages: list[ParsedReactUsage] = field(default_factory=list)
+    react_hooks: list[ParsedReactHook] = field(default_factory=list)
+    angular_components: list[ParsedAngularComponent] = field(default_factory=list)
+    angular_services: list[ParsedAngularService] = field(default_factory=list)
+    angular_injections: list[ParsedAngularInjection] = field(default_factory=list)
+    angular_bindings: list[ParsedAngularBinding] = field(default_factory=list)
 
 
 class LanguageParser(Protocol):

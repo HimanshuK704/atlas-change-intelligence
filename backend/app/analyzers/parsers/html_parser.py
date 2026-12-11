@@ -9,6 +9,7 @@ from app.analyzers.parsers.base import (
     ParsedHtmlElement,
     ParsedLocation,
     ParsedModule,
+    ParsedAngularBinding,
 )
 
 
@@ -53,6 +54,7 @@ class HTMLParser:
 
         elements = []
         references = []
+        angular_bindings = []
 
         for node in self._walk(tree.root_node):
             if node.type not in ("element", "script_element"):
@@ -103,9 +105,27 @@ class HTMLParser:
                 if name_node is None:
                     continue
 
-                name = self._text(name_node).lower()
+                name = self._text(name_node)
                 value = self._text(value_node) if value_node else ""
                 attributes[name] = value
+
+                binding_kind = None
+                binding_name = name
+                if name.startswith("[(") and name.endswith(")]"):
+                    binding_kind, binding_name = "two_way", name[2:-2]
+                elif name.startswith("[") and name.endswith("]"):
+                    binding_kind, binding_name = "property", name[1:-1]
+                elif name.startswith("(") and name.endswith(")"):
+                    binding_kind, binding_name = "event", name[1:-1]
+                elif name.startswith("*"):
+                    binding_kind, binding_name = "structural", name[1:]
+                if binding_kind:
+                    angular_bindings.append(ParsedAngularBinding(
+                        kind=binding_kind,
+                        name=binding_name,
+                        expression=value,
+                        location=self._location(relative_path, child),
+                    ))
 
             location = self._location(relative_path, node)
 
@@ -148,4 +168,5 @@ class HTMLParser:
             ),
             html_elements=elements,
             asset_references=references,
+            angular_bindings=angular_bindings,
         )

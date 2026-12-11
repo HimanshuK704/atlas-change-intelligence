@@ -86,3 +86,56 @@ def test_unknown_entity_fails():
         raise AssertionError(
             "Expected ValueError for unknown entity"
         )
+
+def test_framework_relationships_produce_direct_impact():
+    from app.analyzers.impact_analyzer import ImpactAnalyzer
+    from app.models.codebase import (
+        CodebaseModel, Entity, EntityType, Evidence,
+        Relationship, RelationshipType,
+    )
+
+    cases = [
+        (RelationshipType.RENDERS, EntityType.REACT_COMPONENT, EntityType.REACT_COMPONENT),
+        (RelationshipType.PASSES_PROPS, EntityType.REACT_COMPONENT, EntityType.REACT_COMPONENT),
+        (RelationshipType.USES_HOOK, EntityType.REACT_COMPONENT, EntityType.REACT_HOOK),
+        (RelationshipType.USES_TEMPLATE, EntityType.ANGULAR_COMPONENT, EntityType.FILE),
+        (RelationshipType.INJECTS, EntityType.ANGULAR_COMPONENT, EntityType.ANGULAR_SERVICE),
+        (RelationshipType.BINDS, EntityType.FILE, EntityType.ANGULAR_BINDING),
+        (RelationshipType.STYLES, EntityType.HTML_ELEMENT, EntityType.STYLE_RULE),
+    ]
+
+    for index, (relationship_type, source_type, target_type) in enumerate(cases):
+        model = CodebaseModel()
+        source_id = f"source:{index}"
+        target_id = f"target:{index}"
+
+        model.add_entity(Entity(
+            id=source_id,
+            type=source_type,
+            name=f"dependent-{index}",
+            file_path=f"source-{index}.tsx",
+        ))
+        model.add_entity(Entity(
+            id=target_id,
+            type=target_type,
+            name=f"changed-{index}",
+            file_path=f"target-{index}.tsx",
+        ))
+        model.add_relationship(Relationship(
+            id=f"relationship:{index}",
+            source_entity_id=source_id,
+            target_entity_id=target_id,
+            type=relationship_type,
+            evidence=[
+                Evidence(
+                    type="framework_dependency",
+                    description=f"Dependency through {relationship_type.value}",
+                )
+            ],
+        ))
+
+        result = ImpactAnalyzer().analyze(model, target_id)
+
+        assert [entity.id for entity in result.directly_affected] == [source_id], (
+            f"Expected {source_id} to be affected through {relationship_type.value}"
+        )

@@ -9,12 +9,13 @@ import tempfile
 
 from app.analyzers.change_mapper import ChangeMapper, ChangedEntity
 from app.analyzers.codebase_builder import CodebaseBuilder
+from app.analyzers.documentation_analyzer import DocumentationAnalyzer
 from app.analyzers.git_analyzer import GitAnalyzer
 from app.analyzers.impact_analyzer import ImpactAnalyzer, ImpactResult
 from app.analyzers.relationship_resolver import RelationshipResolver
 from app.analyzers.repository import RepositoryScanner
-from app.models.codebase import CodebaseModel, EntityType
-from app.models.findings import Finding
+from app.models.codebase import CodebaseModel, EntityType, RelationshipType
+from app.models.findings import Finding, FindingEvidence
 from app.reporting.finding_generator import FindingGenerator
 
 
@@ -43,7 +44,6 @@ class AnalysisService:
         source_files = [
             file.path
             for file in snapshot.source_files
-            if file.extension == ".py"
         ]
 
         model = CodebaseBuilder().build(root, source_files)
@@ -112,6 +112,9 @@ class AnalysisService:
 
                 entity_impacts: list[EntityImpact] = []
                 findings: list[Finding] = []
+                documentation_analyzer = DocumentationAnalyzer()
+                documentation_root = target_root if base_commit and target_commit else root
+                documented_changes: set[str] = set()
 
                 for changed in changed_entities:
                     # Deleted entities are absent from the target model.
@@ -134,10 +137,11 @@ class AnalysisService:
                         EntityImpact(changed=changed, impact=impact)
                     )
 
-                    if changed.entity.type in {
-                        EntityType.FUNCTION,
-                        EntityType.METHOD,
-                        EntityType.API_ENDPOINT,
+                    # Every supported concrete change can produce dependency findings.
+                    if changed.entity.type not in {
+                        EntityType.REPOSITORY,
+                        EntityType.MODULE,
+                        EntityType.TEST,
                     }:
                         findings.extend(
                             finding_generator.generate(
@@ -145,6 +149,99 @@ class AnalysisService:
                                 changed.entity.id,
                             )
                         )
+
+                    # TESTS edges identify tests that exercise the changed symbol.
+                    # Avoid claiming that a test failed: these are impact suggestions.
+                    affected_tests = sorted(
+                        {
+                            entity.id: entity
+                            for entity in (
+                                impact.directly_affected
+                                + impact.indirectly_affected
+                            )
+                            if entity.type == EntityType.TEST
+                        }.values(),
+                        key=lambda entity: entity.id,
+                    )
+
+                    for test in affected_tests:
+                        findings.append(
+                            Finding(
+                                id=f"test-impact-{changed.entity.id}-{test.id}",
+                                severity="medium",
+                                category="test_impact",
+                                title=f"Review test: {test.name}",
+                                description=(
+                                    f"{test.name} may need to be rerun or updated "
+                                    f"because {changed.entity.name} changed."
+                                ),
+                                confidence="high",
+                                evidence=[
+                                    FindingEvidence(
+                                        type="test_dependency",
+                                        description="Test dependency detected in the codebase graph.",
+                                        file_path=test.file_path,
+                                        line_start=test.line_start,
+                                        line_end=test.line_end,
+                                        entity_id=test.id,
+                                    )
+                                ],
+                                affected_entities=[changed.entity.id, test.id],
+                                source="deterministic",
+                            )
+                        )
+
+                    # Documentation analysis applies to named code symbols,
+                    # not generic file/module containers or short CSS selectors.
+                    if (
+                        changed.entity.type in {
+                            EntityType.FUNCTION,
+                            EntityType.METHOD,
+                            EntityType.CLASS,
+                            EntityType.API_ENDPOINT,
+                            EntityType.REACT_COMPONENT,
+                            EntityType.ANGULAR_COMPONENT,
+                            EntityType.ANGULAR_SERVICE,
+                        }
+                        and len(changed.entity.name) >= 3
+                        and changed.entity.id not in documented_changes
+                    ):
+                        documented_changes.add(changed.entity.id)
+                        documentation_references = documentation_analyzer.find_references(
+                            documentation_root,
+                            [changed.entity.name],
+                        )
+
+                        for reference in documentation_references:
+                            findings.append(
+                                Finding(
+                                    id=(
+                                        f"documentation-impact-{changed.entity.id}-"
+                                        f"{reference.file_path}"
+                                    ),
+                                    severity="low",
+                                    category="documentation_impact",
+                                    title=f"Review documentation: {reference.file_path}",
+                                    description=(
+                                        f"{reference.file_path} references "
+                                        f"{changed.entity.name}. Check whether "
+                                        f"the documentation needs updating."
+                                    ),
+                                    confidence="high",
+                                    evidence=[
+                                        FindingEvidence(
+                                            type="documentation_reference",
+                                            description=(
+                                                f"Documentation contains the term "
+                                                f"'{reference.matched_text}'."
+                                            ),
+                                            file_path=reference.file_path,
+                                        )
+                                    ],
+                                    affected_entities=[changed.entity.id],
+                                    source="deterministic",
+                                )
+                            )
 
                 return AnalysisResult(
                     repository=str(root),

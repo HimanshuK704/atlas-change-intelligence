@@ -17,6 +17,9 @@ class RelationshipResolver:
         EntityType.METHOD,
         EntityType.FUNCTION,
         EntityType.TEST,
+        EntityType.REACT_COMPONENT,
+        EntityType.ANGULAR_COMPONENT,
+        EntityType.ANGULAR_SERVICE,
     }
 
     def resolve(self, model: CodebaseModel) -> CodebaseModel:
@@ -29,6 +32,9 @@ class RelationshipResolver:
             if relationship.type in {
                 RelationshipType.CALLS,
                 RelationshipType.TESTS,
+                RelationshipType.RENDERS,
+                RelationshipType.PASSES_PROPS,
+                RelationshipType.INJECTS,
             }:
                 self._resolve_symbol_relationship(model, relationship)
 
