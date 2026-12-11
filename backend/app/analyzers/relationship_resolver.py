@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from app.models.codebase import (
     CodebaseModel,
@@ -8,7 +8,14 @@ from app.models.codebase import (
 
 
 class RelationshipResolver:
-    """Resolves symbolic relationships to concrete codebase entities."""
+    """Resolve symbolic relationships only when the target is unambiguous."""
+
+    SYMBOL_TYPES = {
+        EntityType.CLASS,
+        EntityType.METHOD,
+        EntityType.FUNCTION,
+        EntityType.TEST,
+    }
 
     def resolve(self, model: CodebaseModel) -> CodebaseModel:
         for relationship in model.relationships:
@@ -18,18 +25,16 @@ class RelationshipResolver:
             }:
                 self._resolve_symbol_relationship(model, relationship)
 
+            elif relationship.type == RelationshipType.INHERITS:
+                self._resolve_inheritance_relationship(model, relationship)
+
             elif relationship.type == RelationshipType.IMPORTS:
                 self._resolve_import_relationship(model, relationship)
 
         return model
 
-    def _resolve_symbol_relationship(
-        self,
-        model: CodebaseModel,
-        relationship,
-    ) -> None:
+    def _resolve_symbol_relationship(self, model, relationship) -> None:
         target_id = relationship.target_entity_id
-
         if not target_id.startswith("symbol:"):
             return
 
@@ -38,51 +43,54 @@ class RelationshipResolver:
         candidates = [
             entity
             for entity in model.entities.values()
-            if entity.type
-            in {
-                EntityType.CLASS,
-                EntityType.METHOD,
-                EntityType.FUNCTION,
-                EntityType.TEST,
-            }
-            and entity.name == symbol
+            if entity.type in self.SYMBOL_TYPES and entity.name == symbol
         ]
 
+        # A dotted call such as payment.process_payment may be reduced
+        # to its final name only when that name identifies one entity.
         if not candidates and "." in symbol:
-            short_name = symbol.split(".")[-1]
-
+            short_name = symbol.rsplit(".", 1)[-1]
             candidates = [
                 entity
                 for entity in model.entities.values()
-                if entity.type
-                in {
-                    EntityType.CLASS,
-                    EntityType.METHOD,
-                    EntityType.FUNCTION,
-                    EntityType.TEST,
-                }
+                if entity.type in self.SYMBOL_TYPES
                 and entity.name == short_name
             ]
 
-        if not candidates:
+        target = self._only_candidate(candidates)
+        if target is not None:
+            relationship.target_entity_id = target.id
+
+    def _resolve_inheritance_relationship(self, model, relationship) -> None:
+        target_id = relationship.target_entity_id
+        if not target_id.startswith("symbol:"):
             return
 
-        target = candidates[0]
+        base_name = target_id.removeprefix("symbol:")
+        candidates = [
+            entity
+            for entity in model.entities.values()
+            if entity.type == EntityType.CLASS and entity.name == base_name
+        ]
 
-        relationship.target_entity_id = target.id
+        if not candidates and "." in base_name:
+            short_name = base_name.rsplit(".", 1)[-1]
+            candidates = [
+                entity
+                for entity in model.entities.values()
+                if entity.type == EntityType.CLASS and entity.name == short_name
+            ]
 
-    def _resolve_import_relationship(
-        self,
-        model: CodebaseModel,
-        relationship,
-    ) -> None:
+        target = self._only_candidate(candidates)
+        if target is not None:
+            relationship.target_entity_id = target.id
+
+    def _resolve_import_relationship(self, model, relationship) -> None:
         target_id = relationship.target_entity_id
-
         if not target_id.startswith("module:"):
             return
 
         module_name = target_id.removeprefix("module:")
-
         candidates = [
             entity
             for entity in model.entities.values()
@@ -93,7 +101,11 @@ class RelationshipResolver:
             )
         ]
 
-        if not candidates:
-            return
+        target = self._only_candidate(candidates)
+        if target is not None:
+            relationship.target_entity_id = target.id
 
-        relationship.target_entity_id = candidates[0].id
+    @staticmethod
+    def _only_candidate(candidates):
+        """Return a match only when exactly one candidate exists."""
+        return candidates[0] if len(candidates) == 1 else None

@@ -1,4 +1,4 @@
-﻿from dataclasses import dataclass
+from dataclasses import dataclass
 from pathlib import Path
 import re
 import subprocess
@@ -39,7 +39,6 @@ class GitAnalysis:
 
 
 class GitAnalyzer:
-
     def __init__(self, repository: str | Path | None = None):
         self.repository = Path(repository).resolve() if repository else None
 
@@ -57,20 +56,24 @@ class GitAnalyzer:
             raise ValueError("Repository is required")
 
         status_output = self._run_git(
-            self.repository,
-            "status",
-            "--short",
+            self.repository, "status", "--short"
+        )
+        diff_output = self._run_git(
+            self.repository, "diff", "--unified=0"
         )
 
-        diff_output = self._run_git(
-            self.repository,
-            "diff",
-            "--unified=0",
+        # Include staged changes as well as unstaged changes.
+        staged_diff = self._run_git(
+            self.repository, "diff", "--cached", "--unified=0"
+        )
+
+        combined_diff = "\n".join(
+            part for part in (diff_output, staged_diff) if part
         )
 
         return self._parse_diff(
             status_output,
-            diff_output,
+            combined_diff,
             status_mode=True,
         )
 
@@ -80,7 +83,6 @@ class GitAnalyzer:
         base_commit: str | None = None,
         target_commit: str | None = None,
     ) -> GitAnalysis:
-
         root = Path(repository).resolve() if repository else self.repository
 
         if root is None:
@@ -88,26 +90,12 @@ class GitAnalyzer:
 
         if base_commit and target_commit:
             status_output = self._run_git(
-                root,
-                "diff",
-                "--name-status",
-                base_commit,
-                target_commit,
+                root, "diff", "--name-status", base_commit, target_commit
             )
-
             diff_output = self._run_git(
-                root,
-                "diff",
-                "--unified=0",
-                base_commit,
-                target_commit,
+                root, "diff", "--unified=0", base_commit, target_commit
             )
-
-            return self._parse_diff(
-                status_output,
-                diff_output,
-                status_mode=False,
-            )
+            return self._parse_diff(status_output, diff_output)
 
         return GitAnalyzer(root).analyze_working_tree()
 
@@ -127,7 +115,6 @@ class GitAnalyzer:
         diff_output: str,
         status_mode: bool = False,
     ) -> GitAnalysis:
-
         statuses: dict[str, str] = {}
 
         for line in status_output.splitlines():
@@ -145,15 +132,15 @@ class GitAnalyzer:
             if path:
                 statuses[path] = self._normalize_status(raw_status)
 
-        changes: dict[str, ChangedFile] = {}
-
-        for path, status in statuses.items():
-            changes[path] = ChangedFile(
+        changes: dict[str, ChangedFile] = {
+            path: ChangedFile(
                 path=path,
                 status=status,
                 added_lines=[],
                 deleted_lines=[],
             )
+            for path, status in statuses.items()
+        }
 
         current_file: str | None = None
         old_line: int | None = None
@@ -161,10 +148,10 @@ class GitAnalyzer:
         all_line_changes: list[LineChange] = []
 
         for line in diff_output.splitlines():
-
-            if line.startswith("+++ b/"):
+            if line.startswith("--- a/"):
+                # This is essential for deleted files, where the new path
+                # is /dev/null and no +++ b/path header exists.
                 current_file = line[6:]
-
                 changes.setdefault(
                     current_file,
                     ChangedFile(
@@ -176,7 +163,20 @@ class GitAnalyzer:
                 )
                 continue
 
-            if line.startswith("--- a/"):
+            if line.startswith("+++ b/"):
+                current_file = line[6:]
+                changes.setdefault(
+                    current_file,
+                    ChangedFile(
+                        path=current_file,
+                        status=statuses.get(current_file, "modified"),
+                        added_lines=[],
+                        deleted_lines=[],
+                    ),
+                )
+                continue
+
+            if line.startswith("+++ ") or line.startswith("--- "):
                 continue
 
             if line.startswith("@@"):
@@ -184,7 +184,6 @@ class GitAnalyzer:
                     r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@",
                     line,
                 )
-
                 if not match:
                     continue
 
@@ -197,7 +196,7 @@ class GitAnalyzer:
 
             change = changes[current_file]
 
-            if line.startswith("+") and not line.startswith("+++"):
+            if line.startswith("+"):
                 if new_line is not None:
                     item = LineChange(
                         path=current_file,
@@ -205,14 +204,12 @@ class GitAnalyzer:
                         line_count=1,
                         change_type="added",
                     )
-
                     change.added_lines.append(item)
                     all_line_changes.append(item)
                     new_line += 1
-
                 continue
 
-            if line.startswith("-") and not line.startswith("---"):
+            if line.startswith("-"):
                 if old_line is not None:
                     item = LineChange(
                         path=current_file,
@@ -220,17 +217,14 @@ class GitAnalyzer:
                         line_count=1,
                         change_type="deleted",
                     )
-
                     change.deleted_lines.append(item)
                     all_line_changes.append(item)
                     old_line += 1
-
                 continue
 
             if line.startswith(" "):
                 if old_line is not None:
                     old_line += 1
-
                 if new_line is not None:
                     new_line += 1
 

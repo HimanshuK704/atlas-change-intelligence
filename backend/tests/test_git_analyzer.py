@@ -120,3 +120,39 @@ def test_extracts_changed_line_ranges(tmp_path):
     assert changes.line_changes
     assert changes.line_changes[0].path == "example.py"
     assert changes.line_changes[0].start_line == 2
+def test_detects_deleted_file_line_ranges(tmp_path):
+    initialize_git_repository(tmp_path)
+
+    file = tmp_path / "removed.py"
+    file.write_text(
+        "def removed_function():\n"
+        "    return True\n",
+        encoding="utf-8",
+    )
+
+    subprocess.run(
+        ["git", "add", "."],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        [
+            "git", "-c", "user.name=ATLAS Test",
+            "-c", "user.email=atlas@test.local",
+            "commit", "-m", "initial",
+        ],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+
+    file.unlink()
+
+    changes = GitAnalyzer(tmp_path).analyze_working_tree()
+
+    assert any(item.path == "removed.py" for item in changes.files)
+    assert any(
+        item.path == "removed.py" and item.change_type == "deleted"
+        for item in changes.line_changes
+    )

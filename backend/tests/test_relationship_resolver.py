@@ -57,3 +57,97 @@ def test_resolves_class_call():
         for relationship in calls
         for entity in model.entities.values()
     )
+def test_ambiguous_call_is_not_resolved_to_arbitrary_entity():
+    from app.models.codebase import (
+        CodebaseModel, Entity, EntityType, Evidence,
+        Relationship, RelationshipType,
+    )
+
+    model = CodebaseModel()
+    model.add_entity(Entity(
+        id="function:a.py:process",
+        type=EntityType.FUNCTION,
+        name="process",
+        file_path="a.py",
+    ))
+    model.add_entity(Entity(
+        id="function:b.py:process",
+        type=EntityType.FUNCTION,
+        name="process",
+        file_path="b.py",
+    ))
+    model.add_relationship(Relationship(
+        id="calls:caller:process",
+        source_entity_id="caller",
+        target_entity_id="symbol:process",
+        type=RelationshipType.CALLS,
+        evidence=[Evidence(type="test", description="Ambiguous call")],
+    ))
+
+    RelationshipResolver().resolve(model)
+
+    assert model.relationships[0].target_entity_id == "symbol:process"
+
+
+def test_resolves_unambiguous_inheritance_relationship():
+    from app.models.codebase import (
+        CodebaseModel, Entity, EntityType, Evidence,
+        Relationship, RelationshipType,
+    )
+
+    model = CodebaseModel()
+    model.add_entity(Entity(
+        id="class:base.py:BaseService",
+        type=EntityType.CLASS,
+        name="BaseService",
+        file_path="base.py",
+    ))
+    model.add_entity(Entity(
+        id="class:child.py:PaymentService",
+        type=EntityType.CLASS,
+        name="PaymentService",
+        file_path="child.py",
+    ))
+    model.add_relationship(Relationship(
+        id="inherits:child:base",
+        source_entity_id="class:child.py:PaymentService",
+        target_entity_id="symbol:BaseService",
+        type=RelationshipType.INHERITS,
+        evidence=[Evidence(type="test", description="Inheritance")],
+    ))
+
+    RelationshipResolver().resolve(model)
+
+    assert model.relationships[0].target_entity_id == "class:base.py:BaseService"
+
+
+def test_ambiguous_inheritance_remains_unresolved():
+    from app.models.codebase import (
+        CodebaseModel, Entity, EntityType, Evidence,
+        Relationship, RelationshipType,
+    )
+
+    model = CodebaseModel()
+    model.add_entity(Entity(
+        id="class:a.py:BaseService",
+        type=EntityType.CLASS,
+        name="BaseService",
+        file_path="a.py",
+    ))
+    model.add_entity(Entity(
+        id="class:b.py:BaseService",
+        type=EntityType.CLASS,
+        name="BaseService",
+        file_path="b.py",
+    ))
+    model.add_relationship(Relationship(
+        id="inherits:child:base",
+        source_entity_id="child",
+        target_entity_id="symbol:BaseService",
+        type=RelationshipType.INHERITS,
+        evidence=[Evidence(type="test", description="Ambiguous inheritance")],
+    ))
+
+    RelationshipResolver().resolve(model)
+
+    assert model.relationships[0].target_entity_id == "symbol:BaseService"
