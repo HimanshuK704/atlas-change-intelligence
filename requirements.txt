@@ -2,5 +2,5 @@ fastapi
 uvicorn[standard]
 pydantic
 
-tree-sitter-language-pack>=2.0,<3.0
+tree-sitter-language-pack==1.29.0
 google-genai>=3.2.0,<4.0.0

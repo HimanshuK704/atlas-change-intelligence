@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from tree_sitter_language_pack import Pack
+from tree_sitter_language_pack import get_parser
 
 from app.analyzers.parsers.base import (
     ParsedClass,
@@ -34,7 +34,6 @@ class JavaScriptParser:
     }
 
     def __init__(self) -> None:
-        self.pack = Pack.new()
         self._parsers = {}
 
     @staticmethod
@@ -69,7 +68,7 @@ class JavaScriptParser:
 
     def _get_parser(self, language: str):
         if language not in self._parsers:
-            self._parsers[language] = self.pack.parser(language)
+            self._parsers[language] = get_parser(language)
         return self._parsers[language]
 
     def _extract_imports(self, root, file_path: str) -> list[ParsedImport]:

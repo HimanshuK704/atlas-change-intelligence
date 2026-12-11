@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from tree_sitter_language_pack import Pack
+from tree_sitter_language_pack import get_parser
 
 from app.analyzers.parsers.base import (
     ParsedCssRule,
@@ -18,7 +18,7 @@ class CSSParser:
     extensions = (".css",)
 
     def __init__(self) -> None:
-        self.parser = Pack.new().parser("css")
+        self.parser = get_parser("css")
 
     @staticmethod
     def _text(node) -> str:
