@@ -35,6 +35,7 @@ class Evidence:
     line_start: int | None = None
     line_end: int | None = None
     entity_id: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -139,6 +140,7 @@ class CodebaseModel:
                             "line_start": evidence.line_start,
                             "line_end": evidence.line_end,
                             "entity_id": evidence.entity_id,
+                            "metadata": evidence.metadata,
                         }
                         for evidence in relationship.evidence
                     ],

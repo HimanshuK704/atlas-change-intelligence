@@ -301,8 +301,31 @@ class CodebaseBuilder:
         relative_path: str,
         line_start: int,
         line_end: int,
+        imported_names: list[str] | None = None,
     ) -> None:
-        target_id = f"module:{imported_module.replace('.', '/')}"
+        # Python uses dotted module names. JavaScript and TypeScript
+        # relative imports are resolved against the importing file.
+        source_extension = Path(relative_path).suffix.lower()
+
+        if (
+            source_extension in {".js", ".jsx", ".ts", ".tsx"}
+            and imported_module.startswith(".")
+        ):
+            import posixpath
+
+            source_directory = Path(relative_path).parent.as_posix()
+            normalized = posixpath.normpath(
+                posixpath.join(source_directory, imported_module)
+            )
+
+            for extension in (".js", ".jsx", ".ts", ".tsx"):
+                if normalized.endswith(extension):
+                    normalized = normalized[:-len(extension)]
+                    break
+
+            target_id = f"module:{normalized}"
+        else:
+            target_id = f"module:{imported_module.replace('.', '/')}"
 
         self._add_relationship(
             model,
@@ -315,6 +338,10 @@ class CodebaseBuilder:
                 file_path=relative_path,
                 line_start=line_start,
                 line_end=line_end,
+                metadata={
+                    "import_specifier": imported_module,
+                    "imported_names": list(imported_names or []),
+                },
             ),
         )
 
