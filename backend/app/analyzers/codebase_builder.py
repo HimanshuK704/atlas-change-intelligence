@@ -14,7 +14,7 @@ from app.models.codebase import (
 
 
 class CodebaseBuilder:
-    """Builds the generic ATLAS codebase model from Python source files."""
+    """Builds the generic ATLAS codebase model from supported source files."""
 
     def __init__(self) -> None:
         self.parser_registry = ParserRegistry()
@@ -82,7 +82,7 @@ class CodebaseBuilder:
             Entity(
                 id=module_id,
                 type=EntityType.MODULE,
-                name=relative_path.removesuffix(".py").replace("/", "."),
+                name=Path(relative_path).with_suffix("").as_posix().replace("/", "."),
                 file_path=relative_path,
                 line_start=module.location.line_start,
                 line_end=module.location.line_end,
@@ -108,7 +108,7 @@ class CodebaseBuilder:
             RelationshipType.CONTAINS,
             Evidence(
                 type="source_structure",
-                description="Python file defines a module.",
+                description="Source file defines a module.",
                 file_path=relative_path,
             ),
         )

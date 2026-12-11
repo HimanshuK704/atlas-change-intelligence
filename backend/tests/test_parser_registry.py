@@ -18,14 +18,14 @@ def test_registry_selects_python_parser():
 def test_registry_returns_none_for_unsupported_extension():
     registry = ParserRegistry()
 
-    assert registry.get_parser("src/example.js") is None
+    assert registry.get_parser("src/example.txt") is None
     assert registry.get_parser("src/example.java") is None
 
 
 def test_registry_reports_supported_extensions():
     registry = ParserRegistry()
 
-    assert registry.supported_extensions() == (".py",)
+    assert registry.supported_extensions() == (".js", ".jsx", ".py", ".ts", ".tsx")
 
 
 def test_python_adapter_returns_common_parser_model(tmp_path: Path):
@@ -50,12 +50,12 @@ def test_python_adapter_returns_common_parser_model(tmp_path: Path):
 
 
 def test_builder_skips_unsupported_source_extensions(tmp_path: Path):
-    (tmp_path / "example.js").write_text(
+    (tmp_path / "example.txt").write_text(
         "function example() {}",
         encoding="utf-8",
     )
 
-    model = CodebaseBuilder().build(tmp_path, ["example.js"])
+    model = CodebaseBuilder().build(tmp_path, ["example.txt"])
 
     assert not any(
         entity.type == EntityType.FUNCTION

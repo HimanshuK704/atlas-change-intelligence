@@ -1,3 +1,5 @@
 fastapi
 uvicorn[standard]
 pydantic
+
+tree-sitter-language-pack>=2.0,<3.0
