@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import posixpath
 
 from app.analyzers.parsers.registry import ParserRegistry
 from app.models.codebase import (
@@ -45,6 +46,8 @@ class CodebaseBuilder:
                 relative_path=relative_path,
                 repository_id=repository_id,
             )
+
+        self._resolve_html_css_relationships(model)
 
         return model
 
@@ -139,6 +142,217 @@ class CodebaseBuilder:
                 relative_path,
             )
 
+        self._add_web_entities(
+            model,
+            file_id,
+            relative_path,
+            module,
+        )
+
+    def _add_web_entities(
+        self,
+        model: CodebaseModel,
+        file_id: str,
+        relative_path: str,
+        module,
+    ) -> None:
+        for index, element in enumerate(module.html_elements):
+            element_id = f"html_element:{relative_path}:{index}"
+
+            model.add_entity(
+                Entity(
+                    id=element_id,
+                    type=EntityType.HTML_ELEMENT,
+                    name=element.tag,
+                    file_path=relative_path,
+                    line_start=element.location.line_start,
+                    line_end=element.location.line_end,
+                    metadata={
+                        "attributes": element.attributes,
+                        "classes": element.attributes.get("class", "").split(),
+                        "html_id": element.attributes.get("id"),
+                    },
+                )
+            )
+
+            self._add_relationship(
+                model,
+                file_id,
+                element_id,
+                RelationshipType.CONTAINS,
+                Evidence(
+                    type="html_element",
+                    description=f"HTML document contains <{element.tag}>.",
+                    file_path=relative_path,
+                    line_start=element.location.line_start,
+                    line_end=element.location.line_end,
+                    entity_id=element_id,
+                ),
+            )
+
+        for reference in module.asset_references:
+            raw_path = reference.path.strip()
+
+            # External, inline and fragment-only references are not
+            # repository files and must not become fake file entities.
+            if (
+                not raw_path
+                or raw_path.startswith(("//", "#", "data:", "http:", "https:"))
+                or "://" in raw_path
+            ):
+                continue
+
+            clean_path = raw_path.split("?", 1)[0].split("#", 1)[0]
+
+            if not clean_path:
+                continue
+
+            if clean_path.startswith("/"):
+                target_path = posixpath.normpath(clean_path.lstrip("/"))
+            else:
+                target_path = posixpath.normpath(
+                    posixpath.join(
+                        posixpath.dirname(relative_path),
+                        clean_path,
+                    )
+                )
+
+            if target_path == ".." or target_path.startswith("../"):
+                continue
+
+            target_id = f"file:{target_path}"
+
+            self._add_relationship(
+                model,
+                file_id,
+                target_id,
+                RelationshipType.REFERENCES,
+                Evidence(
+                    type="html_asset_reference",
+                    description=(
+                        f"HTML references {reference.kind}: {reference.path}"
+                    ),
+                    file_path=relative_path,
+                    line_start=reference.location.line_start,
+                    line_end=reference.location.line_end,
+                    metadata={
+                        "asset_path": reference.path,
+                        "asset_kind": reference.kind,
+                    },
+                ),
+            )
+
+        for index, rule in enumerate(module.css_rules):
+            rule_id = f"style_rule:{relative_path}:{index}"
+
+            model.add_entity(
+                Entity(
+                    id=rule_id,
+                    type=EntityType.STYLE_RULE,
+                    name=", ".join(rule.selectors),
+                    file_path=relative_path,
+                    line_start=rule.location.line_start,
+                    line_end=rule.location.line_end,
+                    metadata={
+                        "selectors": rule.selectors,
+                        "classes": rule.classes,
+                        "ids": rule.ids,
+                        "declarations": rule.declarations,
+                    },
+                )
+            )
+
+            self._add_relationship(
+                model,
+                file_id,
+                rule_id,
+                RelationshipType.CONTAINS,
+                Evidence(
+                    type="css_rule",
+                    description="Stylesheet contains a CSS rule.",
+                    file_path=relative_path,
+                    line_start=rule.location.line_start,
+                    line_end=rule.location.line_end,
+                    entity_id=rule_id,
+                ),
+            )
+
+    @staticmethod
+    def _resolve_html_css_relationships(
+        model: CodebaseModel,
+    ) -> None:
+        stylesheet_targets: dict[str, set[str]] = {}
+
+        for relationship in model.relationships:
+            if relationship.type != RelationshipType.REFERENCES:
+                continue
+
+            if not any(
+                evidence.metadata.get("asset_kind") == "stylesheet"
+                for evidence in relationship.evidence
+            ):
+                continue
+
+            stylesheet_targets.setdefault(
+                relationship.source_entity_id,
+                set(),
+            ).add(relationship.target_entity_id)
+
+        rules_by_file: dict[str, list[Entity]] = {}
+
+        for entity in model.entities.values():
+            if entity.type == EntityType.STYLE_RULE and entity.file_path:
+                rules_by_file.setdefault(entity.file_path, []).append(entity)
+
+        for element in list(model.entities.values()):
+            if element.type != EntityType.HTML_ELEMENT or not element.file_path:
+                continue
+
+            html_file_id = f"file:{element.file_path}"
+            linked_files = stylesheet_targets.get(html_file_id, set())
+
+            if not linked_files:
+                continue
+
+            element_classes = set(element.metadata.get("classes", []))
+            element_id = element.metadata.get("html_id")
+
+            for target_file_id in linked_files:
+                css_path = target_file_id.removeprefix("file:")
+
+                for rule in rules_by_file.get(css_path, []):
+                    rule_classes = set(rule.metadata.get("classes", []))
+                    rule_ids = set(rule.metadata.get("ids", []))
+
+                    class_match = bool(element_classes.intersection(rule_classes))
+                    id_match = bool(element_id and element_id in rule_ids)
+
+                    if not class_match and not id_match:
+                        continue
+
+                    evidence = Evidence(
+                        type="html_css_selector_match",
+                        description="HTML element matches a selector in a linked stylesheet.",
+                        file_path=element.file_path,
+                        line_start=element.line_start,
+                        line_end=element.line_end,
+                        entity_id=element.id,
+                        metadata={
+                            "matched_classes": sorted(
+                                element_classes.intersection(rule_classes)
+                            ),
+                            "matched_id": element_id if id_match else None,
+                            "stylesheet": css_path,
+                        },
+                    )
+
+                    CodebaseBuilder._add_relationship(
+                        model,
+                        element.id,
+                        rule.id,
+                        RelationshipType.STYLES,
+                        evidence,
+                    )
     def _add_function(
         self,
         model: CodebaseModel,

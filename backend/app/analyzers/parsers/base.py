@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -38,6 +38,29 @@ class ParsedClass:
 
 
 @dataclass
+class ParsedHtmlElement:
+    tag: str
+    attributes: dict[str, str]
+    location: ParsedLocation
+
+
+@dataclass
+class ParsedAssetReference:
+    path: str
+    kind: str
+    location: ParsedLocation
+
+
+@dataclass
+class ParsedCssRule:
+    selectors: list[str]
+    classes: list[str]
+    ids: list[str]
+    declarations: dict[str, str]
+    location: ParsedLocation
+
+
+@dataclass
 class ParsedModule:
     path: str
     location: ParsedLocation
@@ -45,6 +68,9 @@ class ParsedModule:
     functions: list[ParsedFunction] = field(default_factory=list)
     classes: list[ParsedClass] = field(default_factory=list)
     docstring: str | None = None
+    html_elements: list[ParsedHtmlElement] = field(default_factory=list)
+    asset_references: list[ParsedAssetReference] = field(default_factory=list)
+    css_rules: list[ParsedCssRule] = field(default_factory=list)
 
 
 class LanguageParser(Protocol):

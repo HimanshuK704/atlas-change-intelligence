@@ -15,6 +15,8 @@ class EntityType(str, Enum):
     FUNCTION = "function"
     TEST = "test"
     API_ENDPOINT = "api_endpoint"
+    HTML_ELEMENT = "html_element"
+    STYLE_RULE = "style_rule"
 
 
 class RelationshipType(str, Enum):
@@ -25,6 +27,8 @@ class RelationshipType(str, Enum):
     TESTS = "tests"
     DOCUMENTS = "documents"
     EXPOSES = "exposes"
+    REFERENCES = "references"
+    STYLES = "styles"
 
 
 @dataclass(frozen=True)

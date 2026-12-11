@@ -35,6 +35,13 @@ DEFAULT_IGNORED_EXTENSIONS = {
 
 SUPPORTED_EXTENSIONS = {
     ".py",
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".html",
+    ".htm",
+    ".css",
 }
 
 

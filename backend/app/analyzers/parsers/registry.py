@@ -1,10 +1,12 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from pathlib import Path
 
 from app.analyzers.parsers.base import LanguageParser
 from app.analyzers.parsers.python_parser import PythonParser
 from app.analyzers.parsers.javascript_parser import JavaScriptParser
+from app.analyzers.parsers.html_parser import HTMLParser
+from app.analyzers.parsers.css_parser import CSSParser
 
 
 class ParserRegistry:
@@ -14,7 +16,12 @@ class ParserRegistry:
         registered = (
             parsers
             if parsers is not None
-            else [PythonParser(), JavaScriptParser()]
+            else [
+                PythonParser(),
+                JavaScriptParser(),
+                HTMLParser(),
+                CSSParser(),
+            ]
         )
 
         self._parsers: dict[str, LanguageParser] = {}

@@ -25,7 +25,7 @@ def test_registry_returns_none_for_unsupported_extension():
 def test_registry_reports_supported_extensions():
     registry = ParserRegistry()
 
-    assert registry.supported_extensions() == (".js", ".jsx", ".py", ".ts", ".tsx")
+    assert registry.supported_extensions() == (".css", ".htm", ".html", ".js", ".jsx", ".py", ".ts", ".tsx")
 
 
 def test_python_adapter_returns_common_parser_model(tmp_path: Path):
