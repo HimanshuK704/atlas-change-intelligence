@@ -71,11 +71,44 @@ class GitAnalyzer:
             part for part in (diff_output, staged_diff) if part
         )
 
-        return self._parse_diff(
+        analysis = self._parse_diff(
             status_output,
             combined_diff,
             status_mode=True,
         )
+
+        # Git does not include untracked file contents in ordinary diffs.
+        # Add their lines explicitly so the mapper can identify definitions.
+        for changed_file in analysis.files:
+            if changed_file.status != "untracked":
+                continue
+
+            untracked_path = self.repository / changed_file.path
+            if not untracked_path.is_file():
+                continue
+
+            try:
+                content = untracked_path.read_text(
+                    encoding="utf-8-sig",
+                    errors="replace",
+                )
+            except OSError:
+                continue
+
+            line_count = len(content.splitlines())
+            if line_count == 0:
+                continue
+
+            item = LineChange(
+                path=changed_file.path,
+                start_line=1,
+                line_count=line_count,
+                change_type="added",
+            )
+            changed_file.added_lines.append(item)
+            analysis.line_changes.append(item)
+
+        return analysis
 
     def analyze(
         self,
