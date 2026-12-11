@@ -81,6 +81,14 @@ class SemanticAnalyzer:
             "repository": result.repository,
             "changed_entities": changed_items,
             "deterministic_findings": findings,
+            "validation_categories": sorted({
+                finding.get("category")
+                for finding in findings
+                if finding.get("category") in {
+                    "intent_conflict", "architecture_impact",
+                    "api_contract", "behavioral_test_coverage",
+                }
+            }),
             "scope": {
                 "changed_entities_included": len(changed_items),
                 "findings_included": len(findings),

@@ -4,3 +4,7 @@ pydantic
 
 tree-sitter-language-pack==1.29.0
 google-genai>=3.2.0,<4.0.0
+
+python-multipart>=0.0.20,<1.0
+
+reportlab>=4.2,<5.0

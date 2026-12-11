@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from pathlib import Path
 
@@ -7,6 +7,9 @@ from app.analyzers.parsers.python_parser import PythonParser
 from app.analyzers.parsers.javascript_parser import JavaScriptParser
 from app.analyzers.parsers.html_parser import HTMLParser
 from app.analyzers.parsers.css_parser import CSSParser
+from app.analyzers.parsers.multilanguage_parsers import (
+    JavaParser, CParser, CppParser, GoParser, RustParser, CSharpParser,
+)
 
 
 class ParserRegistry:
@@ -21,6 +24,12 @@ class ParserRegistry:
                 JavaScriptParser(),
                 HTMLParser(),
                 CSSParser(),
+                JavaParser(),
+                CParser(),
+                CppParser(),
+                GoParser(),
+                RustParser(),
+                CSharpParser(),
             ]
         )
 

@@ -19,13 +19,23 @@ def test_registry_returns_none_for_unsupported_extension():
     registry = ParserRegistry()
 
     assert registry.get_parser("src/example.txt") is None
-    assert registry.get_parser("src/example.java") is None
+    assert registry.get_parser("src/example.java") is not None
+    assert registry.get_parser("src/example.c") is not None
+    assert registry.get_parser("src/example.cpp") is not None
+    assert registry.get_parser("src/example.go") is not None
+    assert registry.get_parser("src/example.rs") is not None
+    assert registry.get_parser("src/example.cs") is not None
 
 
 def test_registry_reports_supported_extensions():
     registry = ParserRegistry()
 
-    assert registry.supported_extensions() == (".css", ".htm", ".html", ".js", ".jsx", ".py", ".ts", ".tsx")
+    assert set(registry.supported_extensions()) == {
+        ".c", ".cc", ".cpp", ".cs", ".css", ".cxx",
+        ".go", ".h", ".hh", ".hpp", ".hxx",
+        ".htm", ".html", ".java", ".js", ".jsx",
+        ".py", ".rs", ".ts", ".tsx",
+    }
 
 
 def test_python_adapter_returns_common_parser_model(tmp_path: Path):

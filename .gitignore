@@ -9,3 +9,12 @@ venv/
 node_modules/
 dist/
 build/
+
+# ATLAS local data and temporary audit artifacts
+/backend/data/*.sqlite3
+/backend/data/*.db
+/atlas_*_backup_*/
+/ATLAS_AUDIT.txt
+/ATLAS_DEEP_AUDIT.txt
+/ATLAS_RESOLVER_INPUT.txt
+/ATLAS_SNAPSHOT_INPUT.txt

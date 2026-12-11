@@ -42,6 +42,18 @@ SUPPORTED_EXTENSIONS = {
     ".html",
     ".htm",
     ".css",
+    ".java",
+    ".c",
+    ".h",
+    ".cc",
+    ".cpp",
+    ".cxx",
+    ".hpp",
+    ".hh",
+    ".hxx",
+    ".go",
+    ".rs",
+    ".cs",
 }
 
 

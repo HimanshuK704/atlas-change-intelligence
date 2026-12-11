@@ -184,3 +184,170 @@ def test_chat_endpoint_rejects_oversized_question():
 
     assert response.status_code == 413
     assert "4000-character" in response.json()["detail"]
+
+def test_analyze_rejects_only_one_manual_commit(monkeypatch):
+    response = client.post(
+        "/api/analyze",
+        json={
+            "repository_url": "https://github.com/example/project",
+            "base_commit": "a" * 40,
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_analyze_rejects_invalid_manual_commit_hash(monkeypatch):
+    def fake_run(args, **kwargs):
+        if args[0:2] == ["git", "clone"]:
+            return subprocess.CompletedProcess(args, 0, "", "")
+        raise AssertionError("Invalid commit hash should be rejected before Git lookup.")
+
+    monkeypatch.setattr(main.subprocess, "run", fake_run)
+
+    response = client.post(
+        "/api/analyze",
+        json={
+            "repository_url": "https://github.com/example/project",
+            "base_commit": "not-a-commit",
+            "target_commit": "b" * 40,
+        },
+    )
+
+    assert response.status_code == 400
+    assert "hexadecimal hashes" in response.json()["detail"]
+
+
+def test_analyze_rejects_identical_manual_commits(monkeypatch):
+    commit = "a" * 40
+
+    def fake_run(args, **kwargs):
+        if args[0:2] == ["git", "clone"]:
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if "rev-parse" in args:
+            return subprocess.CompletedProcess(args, 0, commit, "")
+        raise AssertionError(f"Unexpected Git command: {args}")
+
+    monkeypatch.setattr(main.subprocess, "run", fake_run)
+
+    response = client.post(
+        "/api/analyze",
+        json={
+            "repository_url": "https://github.com/example/project",
+            "base_commit": commit,
+            "target_commit": commit,
+        },
+    )
+
+    assert response.status_code == 400
+    assert "must be different" in response.json()["detail"]
+
+
+def test_commits_endpoint_returns_recent_commit_history(monkeypatch):
+    commit_a = "a" * 40
+    commit_b = "b" * 40
+
+    def fake_run(args, **kwargs):
+        if args[0:2] == ["git", "clone"]:
+            assert "--depth" not in args
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if "log" in args:
+            output = (
+                f"{commit_a}\x1fLatest change\x1e"
+                f"{commit_b}\x1fPrevious change\x1e"
+            )
+            return subprocess.CompletedProcess(args, 0, output, "")
+        raise AssertionError(f"Unexpected Git command: {args}")
+
+    monkeypatch.setattr(main.subprocess, "run", fake_run)
+
+    response = client.get(
+        "/api/commits",
+        params={"repository_url": "https://github.com/example/project"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["count"] == 2
+    assert payload["commits"] == [
+        {"hash": commit_a, "message": "Latest change"},
+        {"hash": commit_b, "message": "Previous change"},
+    ]
+
+
+def test_commits_endpoint_rejects_invalid_repository_url():
+    response = client.get(
+        "/api/commits",
+        params={"repository_url": "https://example.com/project"},
+    )
+
+    assert response.status_code == 400
+
+def test_local_analysis_requires_configured_root(monkeypatch):
+    monkeypatch.delenv("ATLAS_LOCAL_REPOSITORY_ROOT", raising=False)
+    response = client.post(
+        "/api/analyze/local",
+        json={"repository_path": "C:/temporary/repository"},
+    )
+    assert response.status_code == 503
+
+
+def test_job_status_returns_not_found_for_unknown_id():
+    response = client.get("/api/jobs/not-a-real-job")
+    assert response.status_code == 404
+
+
+def test_job_submission_returns_job_id(monkeypatch):
+    from app.services import repository_input_service
+
+    class FakeExecutor:
+        def submit(self, *args, **kwargs):
+            return None
+
+    monkeypatch.setattr(repository_input_service, "_executor", FakeExecutor())
+
+    response = client.post(
+        "/api/analyze/jobs",
+        json={"repository_url": "https://github.com/example/project"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "queued"
+    assert payload["job_id"]
+    assert payload["status_url"].endswith(payload["job_id"])
+
+
+def test_upload_endpoint_rejects_missing_inputs():
+    response = client.post("/api/analyze/upload")
+    assert response.status_code == 400
+
+
+def test_upload_endpoint_rejects_invalid_zip():
+    response = client.post(
+        "/api/analyze/upload",
+        files={"archive": ("repository.zip", b"not-a-zip", "application/zip")},
+    )
+    assert response.status_code == 400
+
+
+def test_job_status_returns_job_payload(monkeypatch):
+    from app.services import repository_input_service
+
+    job_id = "test-job-123"
+    monkeypatch.setitem(
+        repository_input_service._jobs,
+        job_id,
+        {
+            "job_id": job_id,
+            "status": "completed",
+            "progress": 100,
+            "message": "Analysis completed.",
+            "result": {"summary": {"findings": 0}},
+        },
+    )
+
+    response = client.get(f"/api/jobs/{job_id}")
+    assert response.status_code == 200
+    assert response.json()["status"] == "completed"
+    assert response.json()["progress"] == 100

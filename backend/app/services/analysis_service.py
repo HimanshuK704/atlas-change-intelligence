@@ -8,6 +8,7 @@ import tarfile
 import tempfile
 
 from app.analyzers.change_mapper import ChangeMapper, ChangedEntity
+from app.analyzers.change_validation import ChangeValidationAnalyzer
 from app.analyzers.codebase_builder import CodebaseBuilder
 from app.analyzers.documentation_analyzer import DocumentationAnalyzer
 from app.analyzers.git_analyzer import GitAnalyzer
@@ -242,6 +243,14 @@ class AnalysisService:
                                     source="deterministic",
                                 )
                             )
+
+                validation_findings = ChangeValidationAnalyzer().analyze(
+                    base_root=base_root,
+                    target_root=documentation_root,
+                    changed_entities=changed_entities,
+                    entity_impacts=entity_impacts,
+                )
+                findings.extend(validation_findings)
 
                 return AnalysisResult(
                     repository=str(root),
