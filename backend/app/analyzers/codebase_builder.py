@@ -1,8 +1,8 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from pathlib import Path
 
-from app.analyzers.python.ast_analyzer import PythonASTAnalyzer
+from app.analyzers.parsers.registry import ParserRegistry
 from app.models.codebase import (
     CodebaseModel,
     Entity,
@@ -17,7 +17,7 @@ class CodebaseBuilder:
     """Builds the generic ATLAS codebase model from Python source files."""
 
     def __init__(self) -> None:
-        self.ast_analyzer = PythonASTAnalyzer()
+        self.parser_registry = ParserRegistry()
 
     def build(
         self,
@@ -39,7 +39,7 @@ class CodebaseBuilder:
         )
 
         for relative_path in source_files:
-            self._add_python_file(
+            self._add_source_file(
                 model=model,
                 repository_root=root,
                 relative_path=relative_path,
@@ -48,7 +48,7 @@ class CodebaseBuilder:
 
         return model
 
-    def _add_python_file(
+    def _add_source_file(
         self,
         model: CodebaseModel,
         repository_root: Path,
@@ -57,10 +57,12 @@ class CodebaseBuilder:
     ) -> None:
         file_path = repository_root / relative_path
 
-        module = self.ast_analyzer.analyze_file(
-            file_path,
-            relative_path,
-        )
+        parser = self.parser_registry.get_parser(relative_path)
+
+        if parser is None:
+            return
+
+        module = parser.parse_file(file_path, relative_path)
 
         file_id = f"file:{relative_path}"
         module_id = f"module:{relative_path}"
